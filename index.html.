@@ -1,0 +1,486 @@
+
+<div id="game">
+  <div id="loading">Ładowanie miasta i postaci 3D...</div>
+  <div id="hud">
+    <div class="game-title">CITY WALK</div>
+    <div id="status">Przygotowywanie świata...</div>
+    <div>WASD – ruch</div>
+    <div>SHIFT – bieganie</div>
+    <div>Myszka – obracanie kamery</div>
+  </div>
+</div>
+
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  overflow: hidden;
+  background: #8999a2;
+  font-family: Arial, sans-serif;
+}
+#game { width: 100vw; height: 100vh; }
+canvas { display: block; }
+#loading {
+  position: absolute;
+  z-index: 5;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%,-50%);
+  color: white;
+  background: #17212ddd;
+  padding: 16px 22px;
+  border-radius: 10px;
+  text-align: center;
+}
+#hud {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 2;
+  color: white;
+  background: #101820cc;
+  padding: 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 1.7;
+  pointer-events: none;
+}
+.game-title {
+  font-size: 18px;
+  font-weight: bold;
+  letter-spacing: 3px;
+}
+</style>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+
+// ELEMENTY HTML
+const game = document.querySelector('#game');
+const loading = document.querySelector('#loading');
+const status = document.querySelector('#status');
+
+// SCENA
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9eafb8);
+scene.fog = new THREE.Fog(0x9eafb8, 40, 125);
+
+const camera = new THREE.PerspectiveCamera(
+  65, innerWidth / innerHeight, 0.1, 250
+);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+game.appendChild(renderer.domElement);
+
+// ŚWIATŁO
+scene.add(new THREE.HemisphereLight(0xdcecff, 0x626052, 2));
+
+const sun = new THREE.DirectionalLight(0xffedcf, 3);
+sun.position.set(-15, 30, -10);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+scene.add(sun);
+
+// MATERIAŁY I OBIEKTY
+function mat(color, roughness = 0.9) {
+  return new THREE.MeshStandardMaterial({ color, roughness });
+}
+
+function block(w, h, d, x, y, z, material) {
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(w, h, d), material
+  );
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  return mesh;
+}
+
+// TEREN
+block(200, 0.2, 150, 0, -0.15, 0, mat(0x68765b));
+
+// DROGA
+block(9, 0.12, 125, 0, 0, 0, mat(0x343a3e));
+
+// CHODNIKI
+for (const side of [-1, 1]) {
+  block(3.2, 0.18, 125, side * 6.1, 0.03, 0, mat(0xaaa99f));
+  block(0.25, 0.25, 125, side * 4.55, 0.05, 0, mat(0x777b79));
+
+  for (let z = -60; z < 60; z += 2.5) {
+    block(3.05, 0.025, 0.045, side * 6.1, 0.135, z, mat(0x858780));
+  }
+}
+
+// OZNACZENIA DROGI
+for (let z = -58; z < 60; z += 7) {
+  block(0.12, 0.025, 3.2, 0, 0.075, z, mat(0xe6e5dc));
+}
+
+// BUDYNKI
+const buildingColors = [
+  0xb9b5a9, 0x8e999b, 0xc3b7a5, 0x9d9b91, 0xb0aaa2
+];
+
+for (const side of [-1, 1]) {
+  for (let i = 0; i < 9; i++) {
+    const z = -48 + i * 12;
+    const h = 8 + (i % 3) * 2.5;
+
+    block(
+      5.5, h, 10, side * 11.2, h / 2, z,
+      mat(buildingColors[i % buildingColors.length])
+    );
+
+    for (let floor = 1; floor < h / 2; floor++) {
+      for (let j = 0; j < 3; j++) {
+        block(
+          0.055, 1.25, 1.15,
+          side * 8.42, floor * 2.1, z - 3 + j * 3,
+          mat(0x536d78, 0.35)
+        );
+      }
+    }
+
+    block(
+      5.8, 0.25, 10.3,
+      side * 11.2, h + 0.12, z,
+      mat(0x55595a)
+    );
+  }
+}
+
+// DRZEWA
+function tree(x, z) {
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.25, 2.2, 8),
+    mat(0x59402c)
+  );
+  trunk.position.set(x, 1.1, z);
+  trunk.castShadow = true;
+  scene.add(trunk);
+
+  const leaves = new THREE.Mesh(
+    new THREE.SphereGeometry(1.35, 12, 10),
+    mat(0x426b43)
+  );
+  leaves.position.set(x, 3.1, z);
+  leaves.castShadow = true;
+  scene.add(leaves);
+}
+
+for (const side of [-1, 1]) {
+  for (let z = -50; z <= 50; z += 15) {
+    tree(side * 7, z);
+  }
+}
+
+// LATARNIE
+for (const side of [-1, 1]) {
+  for (let z = -48; z <= 48; z += 20) {
+    block(0.13, 4.5, 0.13, side * 8.1, 2.25, z, mat(0x343b40));
+    block(0.9, 0.12, 0.12, side * 7.7, 4.45, z, mat(0x343b40));
+
+    block(
+      0.55, 0.16, 0.3, side * 7.35, 4.4, z,
+      new THREE.MeshStandardMaterial({
+        color: 0xffe6a8,
+        emissive: 0x66502a
+      })
+    );
+  }
+}
+
+// ŁAWKI
+for (const side of [-1, 1]) {
+  for (const z of [-25, 25]) {
+    block(1.6, 0.15, 0.55, side * 6.4, 0.65, z, mat(0x69472f));
+
+    for (const dx of [-0.6, 0.6]) {
+      block(
+        0.1, 0.65, 0.1,
+        side * 6.4 + dx, 0.35, z,
+        mat(0x303638)
+      );
+    }
+  }
+}
+
+// POSTAĆ GRACZA
+const player = new THREE.Group();
+scene.add(player);
+player.position.set(6, 0, 0);
+
+let mixer = null;
+let actions = {};
+let activeAction = null;
+let ready = false;
+let model = null;
+
+// KONFIGURACJA DEKODERÓW
+const ktx2Loader = new KTX2Loader()
+  .setTranscoderPath(
+    'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/libs/basis/'
+  )
+  .detectSupport(renderer);
+
+const loader = new GLTFLoader()
+  .setKTX2Loader(ktx2Loader)
+  .setMeshoptDecoder(MeshoptDecoder);
+
+// ANIMACJE
+function findAction(name) {
+  if (actions[name]) return actions[name];
+
+  return Object.entries(actions).find(
+    ([key]) => key.includes(name)
+  )?.[1] || null;
+}
+
+function playAnimation(name) {
+  const next = findAction(name);
+
+  if (!next || activeAction === next) return;
+
+  next.reset();
+  next.enabled = true;
+  next.setEffectiveWeight(1);
+  next.setEffectiveTimeScale(1);
+  next.fadeIn(0.2);
+  next.play();
+
+  if (activeAction) {
+    activeAction.fadeOut(0.2);
+  }
+
+  activeAction = next;
+}
+
+// ŁADOWANIE MODELU
+const MODEL_URL =
+  'https://tevy.dev/models/casual-walker/v1/lod0.glb';
+
+status.textContent = 'Pobieranie Casual Walker...';
+
+loader.load(
+  MODEL_URL,
+
+  (gltf) => {
+    model = gltf.scene;
+    model.scale.setScalar(1);
+
+    player.add(model);
+
+    model.traverse(obj => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+
+    mixer = new THREE.AnimationMixer(model);
+
+    for (const clip of gltf.animations) {
+      const key = clip.name.toLowerCase().replace(/[\s-]/g, '_');
+      actions[key] = mixer.clipAction(clip);
+      console.log('Animacja:', clip.name);
+    }
+
+    ready = true;
+    playAnimation('idle');
+
+    loading.style.display = 'none';
+    status.textContent = 'Casual Walker załadowany!';
+
+    console.log('Model załadowany:', gltf);
+  },
+
+  (progress) => {
+    if (progress.total > 0) {
+      const percent = Math.round(
+        progress.loaded / progress.total * 100
+      );
+      status.textContent = 'Ładowanie postaci: ' + percent + '%';
+    }
+  },
+
+  (error) => {
+    console.error('Błąd ładowania Casual Walker:', error);
+    loading.textContent =
+      'Nie udało się załadować modelu. Sprawdź konsolę F12.';
+    status.textContent = 'Błąd pobierania postaci.';
+  }
+);
+
+// STEROWANIE
+const keys = {};
+
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code.startsWith('Arrow')) e.preventDefault();
+});
+
+window.addEventListener('keyup', e => {
+  keys[e.code] = false;
+});
+
+window.addEventListener('blur', () => {
+  Object.keys(keys).forEach(k => keys[k] = false);
+});
+
+// KAMERA
+let yaw = 0;
+let dragging = false;
+let lastX = 0;
+
+renderer.domElement.addEventListener('pointerdown', e => {
+  dragging = true;
+  lastX = e.clientX;
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+
+renderer.domElement.addEventListener('pointerup', () => {
+  dragging = false;
+});
+
+renderer.domElement.addEventListener('pointercancel', () => {
+  dragging = false;
+});
+
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!dragging) return;
+
+  const delta = e.clientX - lastX;
+  yaw -= delta * 0.004;
+  lastX = e.clientX;
+});
+
+// RUCH I KAMERA
+const clock = new THREE.Clock();
+const target = new THREE.Vector3();
+const desired = new THREE.Vector3();
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if (ready) {
+    let forward = 0;
+    let side = 0;
+
+    if (keys.KeyW || keys.ArrowUp) forward++;
+    if (keys.KeyS || keys.ArrowDown) forward--;
+    if (keys.KeyD || keys.ArrowRight) side++;
+    if (keys.KeyA || keys.ArrowLeft) side--;
+
+    const moving = forward !== 0 || side !== 0;
+    const running = keys.ShiftLeft || keys.ShiftRight;
+
+    const speed = running ? 5.5 : 2.2;
+
+    const fx = -Math.sin(yaw);
+    const fz = Math.cos(yaw);
+
+    const rx = Math.cos(yaw);
+    const rz = Math.sin(yaw);
+
+    let dx = fx * forward + rx * side;
+    let dz = fz * forward + rz * side;
+
+    const length = Math.hypot(dx, dz);
+
+    if (length > 0) {
+      dx /= length;
+      dz /= length;
+
+      player.position.x += dx * speed * dt;
+      player.position.z += dz * speed * dt;
+
+      const wantedRotation = Math.atan2(dx, dz);
+
+      let difference = wantedRotation - player.rotation.y;
+      difference = Math.atan2(
+        Math.sin(difference),
+        Math.cos(difference)
+      );
+
+      player.rotation.y += difference * Math.min(1, dt * 12);
+    }
+
+    player.position.x = THREE.MathUtils.clamp(
+      player.position.x, -7.2, 7.2
+    );
+
+    player.position.z = THREE.MathUtils.clamp(
+      player.position.z, -57, 57
+    );
+
+    if (moving) {
+      const walkAction = findAction('walk');
+
+      playAnimation('walk');
+
+      if (activeAction === walkAction && running) {
+        activeAction.setEffectiveTimeScale(1.4);
+      } else if (activeAction === walkAction) {
+        activeAction.setEffectiveTimeScale(1);
+      }
+    } else {
+      playAnimation('idle');
+    }
+
+    target.set(
+      player.position.x,
+      1.4,
+      player.position.z
+    );
+
+    desired.set(
+      player.position.x + Math.sin(yaw) * 5.2,
+      2.8,
+      player.position.z - Math.cos(yaw) * 5.2
+    );
+
+    camera.position.lerp(
+      desired,
+      1 - Math.pow(0.001, dt)
+    );
+
+    camera.lookAt(target);
+
+    if (mixer) mixer.update(dt);
+  }
+
+  renderer.render(scene, camera);
+}
+
+animate();
+
+// ZMIANA ROZMIARU OKNA
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
